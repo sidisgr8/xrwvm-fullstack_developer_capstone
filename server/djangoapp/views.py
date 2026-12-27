@@ -1,65 +1,85 @@
-# Uncomment the required imports before adding the code
-
-# from django.shortcuts import render
-# from django.http import HttpResponseRedirect, HttpResponse
-# from django.contrib.auth.models import User
-# from django.shortcuts import get_object_or_404, render, redirect
-# from django.contrib.auth import logout
-# from django.contrib import messages
-# from datetime import datetime
-
+from django.contrib.auth import authenticate, login, logout
+from django.contrib.auth.models import User
+from django.contrib.auth.password_validation import validate_password
+from django.core.exceptions import ValidationError
+from django.core.validators import validate_email
 from django.http import JsonResponse
-from django.contrib.auth import login, authenticate
-import logging
-import json
-from django.views.decorators.csrf import csrf_exempt
-# from .populate import initiate
+from django.views.decorators.http import require_POST
+from .models import CarModel
+from .restapis import get_request, post_review, analyze_review
 
 
-# Get an instance of a logger
-logger = logging.getLogger(__name__)
+def identity(request):
+    return JsonResponse({'userName': request.user.get_username()})
 
 
-# Create your views here.
-
-# Create a `login_request` view to handle sign in request
-@csrf_exempt
+@require_POST
 def login_user(request):
-    # Get username and password from request.POST dictionary
-    data = json.loads(request.body)
-    username = data['userName']
-    password = data['password']
-    # Try to check if provide credential can be authenticated
-    user = authenticate(username=username, password=password)
-    data = {"userName": username}
-    if user is not None:
-        # If user is valid, call login method to login current user
-        login(request, user)
-        data = {"userName": username, "status": "Authenticated"}
-    return JsonResponse(data)
+    user = authenticate(request, username=request.POST.get('username'),
+                        password=request.POST.get('password'))
+    if not user:
+        return JsonResponse({'error': 'Invalid credentials'}, status=401)
+    login(request, user)
+    return identity(request)
 
-# Create a `logout_request` view to handle sign out request
-# def logout_request(request):
-# ...
 
-# Create a `registration` view to handle sign up request
-# @csrf_exempt
-# def registration(request):
-# ...
+@require_POST
+def logout_user(request):
+    logout(request)
+    return JsonResponse({'userName': '', 'status': 'Logged out'})
 
-# # Update the `get_dealerships` view to render the index page with
-# a list of dealerships
-# def get_dealerships(request):
-# ...
 
-# Create a `get_dealer_reviews` view to render the reviews of a dealer
-# def get_dealer_reviews(request,dealer_id):
-# ...
+@require_POST
+def register(request):
+    data = request.POST
+    fields = {k: data.get(k, '').strip() for k in ('username', 'first_name', 'last_name', 'email')}
+    password = data.get('password', '')
+    user = User(**fields)
+    try:
+        if not all(fields.values()):
+            raise ValidationError('Complete all fields.')
+        validate_email(user.email)
+        validate_password(password, user)
+        user.set_password(password)
+        user.full_clean()
+        user.save()
+    except ValidationError as e:
+        return JsonResponse({'error': ' '.join(e.messages)}, status=400)
+    login(request, user)
+    return identity(request)
 
-# Create a `get_dealer_details` view to render the dealer details
-# def get_dealer_details(request, dealer_id):
-# ...
 
-# Create a `add_review` view to submit a review
-# def add_review(request):
-# ...
+def get_dealerships(request, state=None):
+    return JsonResponse({'dealers': get_request('fetchDealers', state)})
+
+
+def get_dealer_details(request, dealer_id):
+    return JsonResponse({'dealer': get_request('fetchDealer', dealer_id)})
+
+
+def get_dealer_reviews(request, dealer_id):
+    reviews = get_request('fetchReviews/dealer', dealer_id)
+    for review in reviews:
+        review['sentiment'] = analyze_review(review['review'])
+    return JsonResponse({'reviews': reviews})
+
+
+@require_POST
+def add_review(request):
+    if not request.user.is_authenticated:
+        return JsonResponse({'error': 'Sign in first'}, status=403)
+    data = request.POST.dict()
+    data['name'] = request.user.get_username()
+    if not data.get('dealership', '').isdigit() or not data.get('review', '').strip():
+        return JsonResponse({'error': 'Select a dealer and enter a review'}, status=400)
+    data['dealership'] = int(data['dealership'])
+    return JsonResponse(post_review(data), status=201)
+
+
+def get_cars(request):
+    cars = CarModel.objects.select_related('car_make').order_by('car_make__name', 'name')
+    return JsonResponse({'CarModels': [{'make': m.car_make.name, 'model': m.name, 'year': m.year} for m in cars]})
+
+
+def sentiment(request, text):
+    return JsonResponse({'review': text, 'sentiment': analyze_review(text)})
