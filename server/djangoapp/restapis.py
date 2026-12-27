@@ -1,22 +1,25 @@
-# Uncomment the imports below before you add the function code
-# import requests
 import os
-from dotenv import load_dotenv
+from urllib.parse import quote
+import requests
+from vaderSentiment.vaderSentiment import SentimentIntensityAnalyzer
 
-load_dotenv()
+BASE = os.getenv('DEALER_API', 'http://127.0.0.1:3030')
+analyzer = SentimentIntensityAnalyzer()
 
-backend_url = os.getenv(
-    'backend_url', default="http://localhost:3030")
-sentiment_analyzer_url = os.getenv(
-    'sentiment_analyzer_url',
-    default="http://localhost:5050/")
 
-# def get_request(endpoint, **kwargs):
-# Add code for get requests to back end
+def get_request(route, value=None):
+    suffix = '/' + quote(str(value), safe='') if value is not None else ''
+    response = requests.get(BASE + '/' + route + suffix, timeout=8)
+    response.raise_for_status()
+    return response.json()
 
-# def analyze_review_sentiments(text):
-# request_url = sentiment_analyzer_url+"analyze/"+text
-# Add code for retrieving sentiments
 
-# def post_review(data_dict):
-# Add code for posting review
+def post_review(data):
+    response = requests.post(BASE + '/insert_review', json=data, timeout=8)
+    response.raise_for_status()
+    return response.json()
+
+
+def analyze_review(text):
+    score = analyzer.polarity_scores(text)['compound']
+    return 'positive' if score >= .05 else 'negative' if score <= -.05 else 'neutral'
