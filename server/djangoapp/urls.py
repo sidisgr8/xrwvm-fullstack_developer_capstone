@@ -13,4 +13,5 @@ urlpatterns = [
     path('add_review', views.add_review),
     path('get_cars', views.get_cars),
     path('analyze_review/<str:text>', views.sentiment),
+    path('analyze/<str:text>', views.sentiment),
 ]
